@@ -1,0 +1,47 @@
+services:
+  app:
+    build: ./app/
+    ports:
+      - "5050:5000"
+    depends_on:
+      - db
+      - minio
+    # lets `docker compose up --wait` (just up) block until the app is serving
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/api/files')"]
+      interval: 2s
+      retries: 60
+    volumes:
+      # code is mounted read-only so edits hot-reload (flask debug reloader)
+      - type: bind
+        source: "./app/app.py"
+        target: "/code/app.py"
+        read_only: true
+      - type: bind
+        source: "./app/static"
+        target: "/code/static"
+        read_only: true
+  db:
+    build: ./db/
+    ports:
+      - "5433:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+  # S3-compatible object store. MinIO no longer publishes docker images,
+  # so this is RustFS (same S3 API, same ports/console layout).
+  minio:
+    image: rustfs/rustfs:latest
+    user: root
+    environment:
+      RUSTFS_ACCESS_KEY: minio
+      RUSTFS_SECRET_KEY: minio-secret
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio-data:/data
+
+volumes:
+  db-data:
+  minio-data:

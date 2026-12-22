@@ -1,0 +1,11 @@
+{
+  "name": "animal-sightings",
+  "private": true,
+  "scripts": {
+    "start": "node --watch app.js"
+  },
+  "dependencies": {
+    "express": "^5.2.1",
+    "pg": "^8.23.1"
+  }
+}

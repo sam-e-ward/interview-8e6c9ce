@@ -1,0 +1,11 @@
+{
+  "pythonVersion": "3.10",
+  "pythonPlatform": "Linux",
+  "venvPath": ".",
+  "venv": "env",
+
+  "reportGeneralTypeIssues": "warning",
+  "reportIncompatibleMethodOverride": "error",
+  "reportMissingImports": false,
+  "reportUninitializedInstanceVariable": "error",
+}

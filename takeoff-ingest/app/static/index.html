@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Takeoff ingest</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  body { font: 14px/1.4 system-ui, sans-serif; margin: 0; background: #f6f7f9; color: #1d2330; }
+  main { max-width: 1100px; margin: 0 auto; padding: 24px; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  #drop { border: 2px dashed #9aa4b5; border-radius: 10px; padding: 36px; text-align: center; background: #fff; color: #56607a; }
+  #drop.over { border-color: #2563eb; background: #eef4ff; color: #2563eb; }
+  #drop button { margin-top: 10px; }
+  #status { margin: 12px 0; min-height: 20px; color: #56607a; }
+  progress { width: 100%; height: 8px; display: none; }
+  table { width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; }
+  th, td { text-align: left; padding: 6px 10px; border-bottom: 1px solid #eceff4; white-space: nowrap; }
+  td.path { white-space: normal; word-break: break-all; }
+  th { background: #eceff4; position: sticky; top: 0; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  a { color: #2563eb; text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  #filter { margin: 16px 0 8px; padding: 6px 10px; width: 280px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Takeoff ingest</h1>
+  <div id="drop">
+    Drop an (extracted) project folder here
+    <div><button id="pick" type="button">…or choose a folder</button></div>
+    <input id="picker" type="file" webkitdirectory multiple hidden>
+  </div>
+  <div id="status"></div>
+  <progress id="progress" value="0" max="1"></progress>
+
+  <input id="filter" type="search" placeholder="Filter by name…">
+  <span id="count"></span>
+  <table>
+    <thead><tr><th>Filename</th><th>S3 key</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const IGNORED = new Set([".DS_Store", "Thumbs.db"]);
+const CONCURRENCY = 4;
+let allFiles = [];
+
+// ---- reading a dropped folder -------------------------------------------
+const readEntries = (reader) => new Promise((res, rej) => reader.readEntries(res, rej));
+const entryFile = (entry) => new Promise((res, rej) => entry.file(res, rej));
+
+async function walk(entry, out) {
+  if (entry.isFile) {
+    out.push({ file: await entryFile(entry), path: entry.fullPath.replace(/^\//, "") });
+    return;
+  }
+  const reader = entry.createReader();
+  // readEntries returns results in batches; keep reading until empty
+  for (let batch = await readEntries(reader); batch.length; batch = await readEntries(reader)) {
+    for (const child of batch) await walk(child, out);
+  }
+}
+
+async function collectFromDrop(dataTransfer) {
+  // entries must be grabbed synchronously, before any await
+  const entries = [...dataTransfer.items].map((i) => i.webkitGetAsEntry()).filter(Boolean);
+  const out = [];
+  for (const entry of entries) await walk(entry, out);
+  return out;
+}
+
+const collectFromPicker = (fileList) =>
+  [...fileList].map((file) => ({ file, path: file.webkitRelativePath || file.name }));
+
+// ---- uploading ------------------------------------------------------------
+async function uploadAll(items) {
+  items = items.filter((i) => !IGNORED.has(i.file.name));
+  if (!items.length) { $("status").textContent = "No files found."; return; }
+  const progress = $("progress");
+  progress.style.display = "block";
+  progress.max = items.length;
+  progress.value = 0;
+  const counts = { stored: 0, failed: 0 };
+  let next = 0;
+
+  async function worker() {
+    while (next < items.length) {
+      const { file, path } = items[next++];
+      const body = new FormData();
+      body.append("path", path);
+      body.append("file", file, file.name);
+      try {
+        const r = await fetch("/api/files", { method: "POST", body });
+        if (!r.ok) throw new Error(r.status);
+        counts.stored++;
+      } catch (e) {
+        counts.failed++;
+        console.error("upload failed", path, e);
+      }
+      progress.value++;
+      $("status").textContent = `Uploading ${progress.value} / ${items.length}…`;
+    }
+  }
+  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+  $("status").textContent =
+    `Done: ${counts.stored} stored, ${counts.failed} failed.`;
+  progress.style.display = "none";
+  await refresh();
+}
+
+// ---- listing ----------------------------------------------------------------
+
+function render() {
+  const q = $("filter").value.toLowerCase();
+  const files = allFiles.filter((f) => f.filename.toLowerCase().includes(q));
+  $("count").textContent = `${files.length} of ${allFiles.length} files`;
+  $("rows").replaceChildren(...files.map((f) => {
+    const tr = document.createElement("tr");
+    const link = document.createElement("a");
+    link.href = `/api/files/${f.id}/download`;
+    link.target = "_blank";
+    link.textContent = f.filename;
+    const cells = [
+      [link, ""],
+      [f.s3_key, "path"],
+    ];
+    for (const [content, cls] of cells) {
+      const td = document.createElement("td");
+      td.className = cls;
+      td.append(content);
+      tr.append(td);
+    }
+    return tr;
+  }));
+}
+
+async function refresh() {
+  allFiles = (await (await fetch("/api/files")).json()).files;
+  render();
+}
+
+// ---- wiring -------------------------------------------------------------------
+const drop = $("drop");
+drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", async (e) => {
+  e.preventDefault();
+  drop.classList.remove("over");
+  $("status").textContent = "Reading folder…";
+  uploadAll(await collectFromDrop(e.dataTransfer));
+});
+$("pick").addEventListener("click", () => $("picker").click());
+$("picker").addEventListener("change", (e) => uploadAll(collectFromPicker(e.target.files)));
+$("filter").addEventListener("input", render);
+refresh();
+</script>
+</body>
+</html>

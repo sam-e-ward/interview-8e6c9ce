@@ -1,0 +1,25 @@
+version: "3.8"
+services:
+  app:
+    build: ./app/
+    ports:
+      - "5000:5000"
+    volumes:
+      - type: bind
+        source: "./app/app.py"
+        target: "/code/app.py"
+        read_only: true
+  app-js:
+    build: ./app-js/
+    ports:
+      - "5001:5000"
+    volumes:
+      - type: bind
+        source: "./app-js/app.js"
+        target: "/code/app.js"
+        read_only: true
+  db:
+    build: ./db/
+    ports:
+      - "5433:5432"
+

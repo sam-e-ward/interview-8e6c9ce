@@ -1,0 +1,15 @@
+docker compose up --build
+
+# equivalent plain docker commands
+docker network create animal_sightings
+docker build -t animal_sightings-db ./db
+docker build -t animal_sightings-app ./app
+docker build -t animal_sightings-app-js ./app-js
+docker run -d --name db --network animal_sightings --network-alias db -p 5433:5432 animal_sightings-db
+docker run -d --name app --network animal_sightings -p 5000:5000 -v "$PWD/app/app.py:/code/app.py:ro" animal_sightings-app
+docker run -d --name app-js --network animal_sightings -p 5001:5000 -v "$PWD/app-js/app.js:/code/app.js:ro" animal_sightings-app-js
+
+curl "http://localhost:5000/get_animal_sightings?locations=Togo&locations=Fiji"
+
+# psql
+docker exec -it $(docker ps | grep animal_sightings-db | cut -d' ' -f1) psql postgres://animal:animal@localhost:5432/animal
